@@ -1,81 +1,88 @@
 # Firewall Pro — Roadmap
 
-Firewall Pro is evolving from a collection of Bash scripts into a reliable Linux
-firewall management tool built on top of nftables.
+The project is evolving from a small collection of Bash scripts into a reliable local Linux firewall manager built on nftables.
 
-The priority is correctness and recoverability. New features must not weaken
-the safety of the firewall engine.
+The priority is correctness and recoverability. New features must not weaken the safety of the firewall engine.
 
 ## Product principles
 
 1. **Fail safely:** invalid configuration must never replace the active ruleset.
 2. **Apply atomically:** validate a complete ruleset before changing the live one.
-3. **Rollback reliably:** restore both firewall rules and kernel settings when
-   confirmation fails or an operation is interrupted.
-4. **Respect the host:** never flush the global nftables ruleset or silently
-   overwrite rules owned by other tools.
-5. **Make state explicit:** distinguish edited, tested, active, and boot-persistent
-   configuration.
-6. **Test real behavior:** verify packet filtering in isolated network namespaces,
-   not only command exit codes.
-7. **Document limitations:** do not describe a feature as supported until its
-   behavior is covered by tests.
+3. **Rollback reliably:** restore firewall rules and relevant kernel settings after rejection, timeout, or interrupted sessions.
+4. **Respect the host:** never flush the global nftables ruleset or silently overwrite another manager's rules.
+5. **Make state explicit:** distinguish candidate, tested, active, and boot-persistent configuration.
+6. **Test real behavior:** verify packet filtering in isolated network namespaces, not only command exit codes.
+7. **Document limitations:** do not describe a feature as supported until its behavior is covered by tests.
 
-## Milestones
+## Eight development modules
 
-### 0.2 — Core hardening
+### 01 — Firewall Core
+- Dedicated nftables table and ruleset generation.
+- Check-only validation and atomic managed-table replacement.
+- Snapshot, transient systemd rollback timer, and restoration.
+- Separate candidate and last-confirmed configuration.
 
-- Make ruleset replacement safe on first run and on repeated runs.
-- Ensure permanent blocks take precedence over trusted-address allow rules.
-- Make SSH rate limiting and temporary bans effective and observable.
-- Make test mode restore the previous ruleset after rejection, timeout, signal,
-  or application failure.
-- Restore kernel forwarding settings when router mode is disabled or removed.
-- Validate configuration values before generating nftables syntax.
-- Make install, upgrade, disable, and uninstall operations idempotent.
-- Fix README commands, filenames, project naming, and license attribution.
+### 02 — Configuration & Policy Engine
+- Non-executable allow-listed configuration parser.
+- Validation of ports, interfaces, address expressions, and forwarding entries.
+- Legacy Portuguese key mapping.
+- Persistent block list and named configuration profiles.
 
-### 0.3 — Test coverage
+### 03 — Security Protection
+- Default-drop inbound policy.
+- Per-source SSH new-connection rate meters.
+- Temporary bans for configured TCP trap ports.
+- Explicit distinction between connection-rate protection and authentication-failure detection.
 
-- Expand namespace-based tests for IPv4 and IPv6.
-- Cover SSH rate limiting, temporary bans, permanent blocks, and allow-list
-  precedence.
-- Test rollback paths, including failed application and interrupted sessions.
-- Test router/NAT behavior in isolated topologies.
-- Run syntax checks and ShellCheck in GitHub Actions.
+### 04 — Network Management
+- IPv4 and IPv6 filtering.
+- Optional forwarding and NAT.
+- Port forwarding and sysctl state capture/restoration.
+- Compatibility notes for Docker, VPNs, and virtualization.
 
-### 0.4 — Operator experience
+### 05 — Testing & Quality Assurance
+- Unit tests for parser, policy ordering, and input validation.
+- Namespace integration tests for IPv4, IPv6, allowed/blocked ports, and deny precedence.
+- Bash syntax and ShellCheck CI.
+- Further rollback/NAT failure tests required before a stable release.
 
-- Stabilize the command-line interface and exit codes.
-- Improve TUI validation and make unsaved changes explicit.
-- Add structured status output suitable for scripts.
-- Add safe diagnostics for active rules, service state, and recent events.
+### 06 — CLI & TUI
+- Unified command-line entry point.
+- Whiptail-based local interface.
+- Profile, block-list, status, and diagnostics commands.
+- Stable exit codes and structured output remain future hardening work.
 
-### 0.5 — Visibility and policy management
+### 07 — Monitoring & Audit
+- Active policy status.
+- nftables counters.
+- Kernel event log queries and follow mode.
+- Detailed historical audit records remain future work.
 
-- Add event counters and useful log summaries.
-- Introduce named policy profiles with validation and import/export.
-- Add configuration backups and change history.
-- Keep monitoring local by default; no telemetry without explicit opt-in.
+### 08 — Packaging & Release
+- Local installation and systemd integration.
+- Upgrade and uninstall flows.
+- Configuration preservation and optional purge.
+- Threat model, configuration reference, and release gate.
 
-### 1.0 — Stable release
+## Next validation work
 
-- Publish supported distributions and kernel requirements.
-- Provide installation and upgrade packages.
-- Document threat model, operational limitations, recovery procedures, and
-  compatibility with UFW, firewalld, Docker, and virtualization.
-- Require automated tests to pass before release.
+The current development branch establishes the component boundaries and initial automated tests. Before a 1.0 release, extend tests to cover:
 
-## Out of scope for the first stabilization cycle
+- SSH meter behavior and temporary ban expiry.
+- NAT and IPv4/IPv6 port forwarding.
+- Failed sysctl changes and rollback after partial application.
+- Signal/session interruption and timer execution.
+- Upgrades from the original repository layout.
+- Boot, disable, uninstall, and reinstall on supported distributions.
+- Compatibility with Docker, VPNs, and virtualization.
 
-- A remote cloud control plane.
-- Automatic public-IP reputation feeds.
-- Deep packet inspection or claims of being an IDS/IPS.
-- A web dashboard before the firewall engine and local APIs are stable.
+## Out of scope before 1.0
+
+- Remote cloud control plane.
+- Automatic public IP reputation feeds.
+- Deep packet inspection or IDS/IPS claims.
+- Web dashboard before the local engine and operational API are stable.
 
 ## Definition of done
 
-A milestone is complete only when its behavior is documented, covered by an
-automated test where practical, and safe to use repeatedly. A successful
-\`nft -f\` invocation alone is not proof that the resulting firewall policy is
-correct.
+A module is complete only when its behavior is documented, its relevant tests pass, and known limitations are explicit. A successful nftables command alone is not proof that the resulting firewall policy is correct.

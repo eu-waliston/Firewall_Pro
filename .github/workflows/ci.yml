@@ -9,32 +9,53 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   shell:
-    name: Shell validation
+    name: Shell validation and unit tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install ShellCheck
+      - name: Install validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes shellcheck
+          sudo apt-get install --yes shellcheck nftables iproute2
 
       - name: Check Bash syntax
         run: |
           set -euo pipefail
-          for file in *.sh; do
+          for file in bin/firewall-pro lib/*.sh tests/*.sh *.sh; do
             [ -f "$file" ] || continue
             echo "Checking $file"
             bash -n "$file"
           done
 
-      - name: Check critical ShellCheck findings
+      - name: Run ShellCheck
         run: |
-          shellcheck --severity=error *.sh
+          shellcheck --severity=error bin/firewall-pro lib/*.sh tests/*.sh *.sh
+
+      - name: Run unit tests
+        run: |
+          bash tests/unit.sh
+
+  network-integration:
+    name: Isolated IPv4 and IPv6 integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install integration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes nftables iproute2 python3
+
+      - name: Run namespace tests
+        run: |
+          sudo bash tests/integration.sh
