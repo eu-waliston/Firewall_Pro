@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+if [[ -f $SCRIPT_DIR/../lib/common.sh ]]; then
+  FW_LIB_DIR=$(cd -- "$SCRIPT_DIR/../lib" && pwd)
+  FW_SOURCE_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+else
+  FW_LIB_DIR=/usr/local/lib/firewall-pro
+  FW_SOURCE_ROOT=/usr/local/share/firewall-pro
+fi
+FW_EXEC=$SCRIPT_PATH
+
+source "$FW_LIB_DIR/common.sh"
+source "$FW_LIB_DIR/config.sh"
+source "$FW_LIB_DIR/policy.sh"
+source "$FW_LIB_DIR/network.sh"
+source "$FW_LIB_DIR/protection.sh"
+source "$FW_LIB_DIR/ruleset.sh"
+source "$FW_LIB_DIR/state.sh"
+source "$FW_LIB_DIR/audit.sh"
+source "$FW_LIB_DIR/installer.sh"
+source "$FW_LIB_DIR/tui.sh"
+source "$FW_LIB_DIR/testing.sh"
+
+fw_help() {
+  cat <<'EOF'
+Firewall Pro — Linux firewall management with nftables
+
+Usage:
+  firewall-pro <command> [arguments]
+
+Core:
+  test                    Apply safely; rollback after 60s without confirmation
+  apply                   Apply the last confirmed configuration (systemd)
+  rollback                Restore the last pending test snapshot
+  status                  Show active policy and service state
+  disable                 Remove this firewall table and restore network sysctls
+
+Configuration and policy:
+  configure               Edit candidate configuration using $EDITOR
+  config                  Display candidate configuration
+  block <IP|CIDR>         Add a permanent block and test the live change
+  unblock <IP|CIDR>       Remove a permanent block and test the live change
+  blocked                 List permanent blocks
+  profile save <name>     Save the candidate configuration as a profile
+  profile list            List saved profiles
+  profile apply <name>    Load a profile into the candidate configuration
+
+Protection and network:
+  counters                Show nftables rules and counters
+  events [N]              Show the last N security events (default: 100)
+  follow                  Follow kernel security events
+  diagnose                Show useful system diagnostics
+  validate                Run static checks and unit tests
+  test-integration         Run isolated network namespace integration tests
+
+Operator experience and lifecycle:
+  tui                     Open the whiptail interface
+  install                 Install files, test policy, and enable the systemd unit
+  uninstall [--purge]     Remove software; --purge also removes local config/state
+  help                    Show this help
+EOF
+}
+
+fw_live_policy_change() {
+  local action=$1 address=$2 backup=""
+  fw_require_root
+  if [[ -f $FW_BLOCKLIST ]]; then
+    backup=$(mktemp)
+    cp -- "$FW_BLOCKLIST" "$backup"
+  fi
+  if [[ $action == block ]]; then
+    policy_block "$address"
+  else
+    policy_unblock "$address"
+  fi
+  if fw_nft_table_exists; then
+    if [[ -f $FW_ACTIVE_CONFIG ]]; then
+      config_load "$FW_ACTIVE_CONFIG"
+    else
+      config_load
+    fi
+    if ! state_test_apply "$FW_EXEC"; then
+      if [[ -n $backup ]]; then
+        cp -- "$backup" "$FW_BLOCKLIST"
+      else
+        rm -f -- "$FW_BLOCKLIST"
+      fi
+      rm -f -- "$backup"
+      fw_die "Alteração recusada. A lista de bloqueio anterior foi restaurada."
+    fi
+  fi
+  rm -f -- "$backup"
+  fw_log "Lista de bloqueio atualizada."
+}
+
+fw_main() {
+  local command=${1:-help}
+  if (($# > 0)); then shift; fi
+
+  case "$command" in
+    help|-h|--help)
+      fw_help
+      ;;
+    version|-v|--version)
+      printf 'Firewall Pro %s\n' "$FW_VERSION"
+      ;;
+    test)
+      fw_require_root
+      fw_ensure_dirs
+      fw_lock
+      config_load
+      state_test_apply "$FW_EXEC"
+      ;;
+    rollback)
+      fw_require_root
+      if [[ ${1:-} == "--timer" ]]; then
+        state_rollback
+      else
+        state_manual_rollback
+      fi
+      ;;
+    apply)
+      fw_require_root
+      fw_ensure_dirs
+      fw_lock
+      if [[ -f $FW_ACTIVE_CONFIG ]]; then
+        config_load "$FW_ACTIVE_CONFIG"
+      else
+        config_load
+      fi
+      package_apply
+      ;;
+    disable)
+      fw_require_root
+      fw_lock
+      package_disable
+      ;;
+    configure)
+      fw_require_root
+      fw_ensure_dirs
+      fw_lock
+      config_load
+      "${EDITOR:-nano}" "$FW_CONFIG"
+      config_load
+      config_save
+      ;;
+    config)
+      config_load
+      config_show
+      ;;
+    block|unblock)
+      fw_ensure_dirs
+      fw_require_root
+      fw_lock
+      fw_live_policy_change "$command" "${1:-}"
+      ;;
+    blocked)
+      policy_list
+      ;;
+    profile)
+      fw_require_root
+      fw_ensure_dirs
+      config_load
+      case "${1:-}" in
+        save) shift; policy_profile_save "${1:-}" ;;
+        list) policy_profile_list ;;
+        apply) shift; policy_profile_apply "${1:-}" ;;
+        *) fw_die "Uso: firewall-pro profile {save|list|apply} [name]" ;;
+      esac
+      ;;
+    status)
+      audit_status
+      ;;
+    counters)
+      audit_counters
+      ;;
+    events)
+      audit_events "${1:-100}"
+      ;;
+    follow)
+      audit_follow
+      ;;
+    diagnose)
+      audit_diagnostics
+      ;;
+    validate)
+      testing_all
+      ;;
+    test-unit)
+      testing_static
+      testing_unit
+      ;;
+    test-integration)
+      fw_require_root
+      testing_integration
+      ;;
+    tui)
+      fw_require_root
+      fw_ensure_dirs
+      fw_lock
+      config_load
+      tui_main
+      ;;
+    install)
+      fw_require_root
+      fw_ensure_dirs
+      fw_lock
+      config_load
+      package_install
+      ;;
+    uninstall)
+      fw_require_root
+      package_uninstall "${1:-}"
+      ;;
+    *)
+      fw_help >&2
+      fw_die "Comando desconhecido: $command"
+      ;;
+  esac
+}
+
+fw_main "$@"
